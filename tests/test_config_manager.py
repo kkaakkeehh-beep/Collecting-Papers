@@ -13,6 +13,7 @@ from src.config_manager import (
     import_config_yaml,
     is_web_mode,
     load_config,
+    resolve_papers_dir,
     save_config,
 )
 from src.presets import JOURNAL_PRESETS, get_all_preset_journals
@@ -84,11 +85,24 @@ def test_export_and_import_yaml_roundtrip() -> None:
             "model": "gemini-2.5-flash",
             "auto_max_papers": 5,
         },
+        "output": {
+            "papers_dir": "",
+        },
     }
 
     dumped = export_config_yaml(original)
     reloaded = import_config_yaml(dumped)
     assert reloaded == original
+
+
+def test_resolve_papers_dir_and_url_strips_local_path() -> None:
+    assert resolve_papers_dir({"output": {"papers_dir": ""}}) == Path("papers")
+    assert resolve_papers_dir({"output": {"papers_dir": "C:/gemini/my_papers"}}) == Path(
+        "C:/gemini/my_papers"
+    )
+    encoded = encode_config_to_param({"output": {"papers_dir": "C:/Users/secret/papers"}})
+    decoded = decode_config_from_param(encoded)
+    assert decoded["output"]["papers_dir"] == ""
 
 
 def test_encode_and_decode_config_url_param_strips_webhooks() -> None:

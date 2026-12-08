@@ -59,3 +59,7 @@ notifications:
 summary:
   model: "gemini-2.5-flash"
   auto_max_papers: 5 # 収集時に自動要約するスコア上位件数（0 で自動要約オフ）
+
+# ローカル保存先フォルダ（空欄の場合はアプリ内の papers/ フォルダ）
+output:
+  papers_dir: ""

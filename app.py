@@ -34,6 +34,7 @@ from src.config_manager import (
     is_web_mode,
     load_config,
     normalize_config,
+    resolve_papers_dir,
     save_config,
 )
 from src.notifier import send_notifications
@@ -782,10 +783,11 @@ def _render_collection_tab(
                 use_container_width=True,
             )
     else:
+        target_papers_dir = resolve_papers_dir(config, DEFAULT_PAPERS_DIR)
         act_col1, act_col2, act_col3 = st.columns(3)
         with act_col1:
-            if st.button(f"papers/{today_str}.md に保存", use_container_width=True):
-                saved_path = save_markdown(md_content, DEFAULT_PAPERS_DIR, date_str=today_str)
+            if st.button(f"{today_str}.md をローカル保存", use_container_width=True):
+                saved_path = save_markdown(md_content, target_papers_dir, date_str=today_str)
                 st.toast(f"保存しました: {saved_path}")
         with act_col2:
             st.download_button(
@@ -1056,6 +1058,11 @@ def _render_settings_tab(web_mode: bool) -> None:
                         "model": st.session_state.gemini_model,
                         "auto_max_papers": int(st.session_state.auto_max_summaries),
                     },
+                    "output": {
+                        "papers_dir": str(
+                            (st.session_state.config.get("output") or {}).get("papers_dir") or ""
+                        ).strip(),
+                    },
                 }
             )
             st.session_state.config = new_config
@@ -1144,9 +1151,40 @@ def _render_local_automation_tab(
     gemini_model: str,
     auto_max_summaries: int,
 ) -> None:
+    cfg = st.session_state.config
+    target_papers_dir = resolve_papers_dir(cfg, DEFAULT_PAPERS_DIR)
+
+    st.markdown('<div class="section-heading">保存先フォルダ設定</div>', unsafe_allow_html=True)
+    st.markdown(
+        '<div class="section-desc">自動収集・手動保存の Markdown レポートを保存するフォルダを指定できます（空欄の場合はアプリ内の <code>papers/</code> フォルダ）。</div>',
+        unsafe_allow_html=True,
+    )
+    dir_col1, dir_col2 = st.columns([3.5, 1.2])
+    with dir_col1:
+        current_raw_dir = str((cfg.get("output") or {}).get("papers_dir") or "")
+        new_papers_dir = st.text_input(
+            "保存先フォルダのパス",
+            value=current_raw_dir,
+            placeholder=r"例: C:\gemini\papers または空欄でデフォルト (papers/)",
+            label_visibility="collapsed",
+            key=f"output_papers_dir_{st.session_state.config_version}",
+        )
+    with dir_col2:
+        if st.button("保存先を適用", use_container_width=True):
+            updated = normalize_config(cfg)
+            updated["output"]["papers_dir"] = new_papers_dir.strip()
+            save_config(updated, DEFAULT_LOCAL_PATH)
+            st.session_state.config = updated
+            st.session_state.config_source = "local"
+            st.success(f"保存先を更新しました: `{resolve_papers_dir(updated, DEFAULT_PAPERS_DIR).resolve()}`")
+            st.rerun()
+
+    st.caption(f"現在の保存先: `{target_papers_dir.resolve()}`")
+
+    st.divider()
     st.markdown('<div class="section-heading">自動収集・自動保存スケジュール</div>', unsafe_allow_html=True)
     st.markdown(
-        '<div class="section-desc">アプリを開いていなくても、毎日決まった時刻に裏側で新着論文を収集し <code>papers/YYYY-MM-DD.md</code> へ自動保存します（Slack / Discord 通知設定にも対応）。</div>',
+        '<div class="section-desc">アプリを開いていなくても、毎日決まった時刻に裏側で新着論文を収集し、上の保存先フォルダへ <code>YYYY-MM-DD.md</code> を自動保存します（Slack / Discord 通知設定にも対応）。</div>',
         unsafe_allow_html=True,
     )
 
@@ -1199,7 +1237,7 @@ def _render_local_automation_tab(
         st.markdown(
             '<div class="feature-card">'
             "<h4>今すぐ自動収集＆ローカル保存</h4>"
-            "<p>現在の設定で新着論文を収集し、<code>papers/YYYY-MM-DD.md</code> に保存します。Webhook が設定されていれば通知も送信します。</p>"
+            "<p>現在の設定で新着論文を収集し、指定した保存先フォルダへ <code>YYYY-MM-DD.md</code> として保存します。Webhook が設定されていれば通知も送信します。</p>"
             "</div>",
             unsafe_allow_html=True,
         )
@@ -1219,7 +1257,7 @@ def _render_local_automation_tab(
                     )
                     today_str = date.today().isoformat()
                     md_text = generate_markdown(papers, date_str=today_str)
-                    saved_path = save_markdown(md_text, DEFAULT_PAPERS_DIR, date_str=today_str)
+                    saved_path = save_markdown(md_text, target_papers_dir, date_str=today_str)
                     notif = send_notifications(st.session_state.config, papers, date_str=today_str)
                     st.session_state.papers = papers
                     st.session_state.last_stats = stats
@@ -1227,17 +1265,17 @@ def _render_local_automation_tab(
                 extra = f" / 通知送信: {', '.join(notified)}" if notified else ""
                 st.success(f"{len(papers)} 件を `{saved_path}` に保存しました{extra}")
         with run_c2:
-            if st.button("保存フォルダ (papers/) を開く", use_container_width=True):
-                if open_papers_folder(DEFAULT_PAPERS_DIR):
-                    st.toast("papers フォルダを開きました。")
+            if st.button("保存フォルダを開く", use_container_width=True):
+                if open_papers_folder(target_papers_dir):
+                    st.toast("保存先フォルダを開きました。")
                 else:
-                    st.info(f"保存先: `{DEFAULT_PAPERS_DIR.resolve()}`")
+                    st.info(f"保存先: `{target_papers_dir.resolve()}`")
 
     st.divider()
-    st.markdown('<div class="section-heading">保存済みの論文レポート（papers/）</div>', unsafe_allow_html=True)
-    saved_files = list_saved_reports(DEFAULT_PAPERS_DIR, limit=15)
+    st.markdown('<div class="section-heading">保存済みの論文レポート</div>', unsafe_allow_html=True)
+    saved_files = list_saved_reports(target_papers_dir, limit=15)
     if not saved_files:
-        st.caption("まだ保存済みのレポートはありません。「今すぐ収集して保存」または自動収集を実行するとここに一覧表示されます。")
+        st.caption("この保存先フォルダにはまだレポートがありません。「今すぐ収集して保存」または自動収集を実行するとここに一覧表示され、クリックして内容を確認できます。")
     else:
         for report_path in saved_files:
             with st.expander(f"{report_path.name}"):

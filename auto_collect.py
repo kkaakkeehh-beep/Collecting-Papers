@@ -21,7 +21,12 @@ from src.collector import (
     generate_markdown,
     save_markdown,
 )
-from src.config_manager import DEFAULT_EXAMPLE_PATH, DEFAULT_LOCAL_PATH, load_config
+from src.config_manager import (
+    DEFAULT_EXAMPLE_PATH,
+    DEFAULT_LOCAL_PATH,
+    load_config,
+    resolve_papers_dir,
+)
 from src.notifier import send_notifications
 
 
@@ -44,8 +49,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--papers-dir",
         type=Path,
-        default=DEFAULT_PAPERS_DIR,
-        help="Markdown レポートの出力ディレクトリ（デフォルト: papers）",
+        default=None,
+        help="Markdown レポートの出力ディレクトリ（未指定時は設定の output.papers_dir または papers）",
     )
     parser.add_argument(
         "--collected-ids",
@@ -136,7 +141,12 @@ def run_auto_collect(argv: Optional[List[str]] = None) -> int:
             print(f"  {idx}. [{paper.score}pt] {paper.title} ({paper.venue})")
         return 0
 
-    saved_path = save_markdown(md_text, papers_dir=args.papers_dir, date_str=today_str)
+    target_papers_dir = (
+        args.papers_dir
+        if args.papers_dir is not None
+        else resolve_papers_dir(config, DEFAULT_PAPERS_DIR)
+    )
+    saved_path = save_markdown(md_text, papers_dir=target_papers_dir, date_str=today_str)
     print(f"[Collecting Papers] Markdown 保存完了: {saved_path}")
 
     if not args.no_notify:

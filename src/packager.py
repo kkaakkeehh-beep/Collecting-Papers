@@ -59,6 +59,7 @@ def build_local_app_zip(
             safe_cfg = deepcopy(normalize_config(current_config))
             safe_cfg["notifications"]["discord_webhook_url"] = ""
             safe_cfg["notifications"]["slack_webhook_url"] = ""
+            safe_cfg["output"]["papers_dir"] = ""
             yaml_str = export_config_yaml(safe_cfg)
             zf.writestr(f"{root_folder_name}/config.local.yaml", yaml_str.encode("utf-8"))
 

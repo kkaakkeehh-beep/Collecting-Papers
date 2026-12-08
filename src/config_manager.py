@@ -66,6 +66,9 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "model": "gemini-2.5-flash",
         "auto_max_papers": 5,
     },
+    "output": {
+        "papers_dir": "",
+    },
 }
 
 
@@ -168,6 +171,10 @@ def normalize_config(raw: Any) -> Dict[str, Any]:
             auto_max = 5
         config["summary"]["auto_max_papers"] = max(0, min(100, auto_max))
 
+    output_raw = raw.get("output")
+    if isinstance(output_raw, dict):
+        config["output"]["papers_dir"] = str(output_raw.get("papers_dir") or "").strip()
+
     return config
 
 
@@ -239,6 +246,7 @@ def encode_config_to_param(config: Dict[str, Any]) -> str:
     safe_copy = deepcopy(normalized)
     safe_copy["notifications"]["discord_webhook_url"] = ""
     safe_copy["notifications"]["slack_webhook_url"] = ""
+    safe_copy["output"]["papers_dir"] = ""
 
     raw_json = json.dumps(safe_copy, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     compressed = zlib.compress(raw_json, level=9)
@@ -272,3 +280,14 @@ def decode_config_from_param(param: str) -> Dict[str, Any]:
         raise ValueError(f"JSONの解析に失敗しました: {exc}") from exc
 
     return normalize_config(parsed)
+
+
+def resolve_papers_dir(
+    config: Dict[str, Any],
+    default_dir: Path = Path("papers"),
+) -> Path:
+    """Resolve the Markdown output directory from config (falling back to default_dir)."""
+    raw_dir = str((config.get("output") or {}).get("papers_dir") or "").strip()
+    if not raw_dir:
+        return Path(default_dir)
+    return Path(raw_dir).expanduser()
