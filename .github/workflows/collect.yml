@@ -1,0 +1,75 @@
+name: Daily Paper Collection
+
+on:
+  schedule:
+    # 毎日 日本時間 09:00 (UTC 00:00) に実行
+    - cron: "0 0 * * *"
+  workflow_dispatch:
+    inputs:
+      days:
+        description: "取得対象期間（直近N日間・空欄で設定ファイルの値を使用）"
+        required: false
+        default: ""
+      dry_run:
+        description: "ドライラン（既読更新・通知をスキップ）"
+        type: boolean
+        required: false
+        default: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Restore collected paper IDs cache
+        uses: actions/cache@v4
+        with:
+          path: data/collected_ids.json
+          key: collected-ids-${{ github.run_id }}
+          restore-keys: |
+            collected-ids-
+
+      - name: Run auto_collect.py
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          COLLECT_CONFIG_YAML: ${{ secrets.COLLECT_CONFIG_YAML }}
+          INPUT_DAYS: ${{ github.event.inputs.days }}
+          INPUT_DRY_RUN: ${{ github.event.inputs.dry_run }}
+        run: |
+          ARGS=()
+          if [ -n "$COLLECT_CONFIG_YAML" ]; then
+            printf '%s\n' "$COLLECT_CONFIG_YAML" > /tmp/collect_config.yaml
+            ARGS+=(--config /tmp/collect_config.yaml)
+          fi
+          if [ -n "$INPUT_DAYS" ]; then
+            ARGS+=(--days "$INPUT_DAYS")
+          fi
+          if [ "$INPUT_DRY_RUN" = "true" ]; then
+            ARGS+=(--dry-run)
+          fi
+          python auto_collect.py "${ARGS[@]}"
+
+      - name: Upload Markdown report as workflow artifact
+        if: always() && github.event.inputs.dry_run != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: papers-report-${{ github.run_id }}
+          path: papers/*.md
+          if-no-files-found: ignore
+          retention-days: 14

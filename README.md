@@ -4,29 +4,28 @@
 
 OpenAlex API をデータソースとして使用するため、**API キーなし・無料**ですぐに利用できます。
 
-- **🌐 Web 版**: ブラウザを開くだけで検索・スコアリング・Markdown ダウンロードが可能（Streamlit Community Cloud 公開対応）
-- **💻 ローカル版**: PC にダウンロードして起動すれば、ローカル保存に加えて **毎朝の自動収集（`auto_collect.py`）＆ Discord / Slack 通知** が利用可能
+- **🌐 Web 版（すぐ試せます）**: https://collectingpapers.streamlit.app/（サインイン不要・ブックマーク URL で設定保存可能）
+- **☁️ GitHub Actions 自動収集**: 毎朝 9:00（JST）に自動収集＆Discord / Slack 通知（PC を起動していなくても稼働）
+- **💻 ローカル版**: PC にダウンロードして起動すれば、ローカル保存・Windows タスクスケジューラ自動収集も利用可能
 
 ## 主な機能
 
-- **GUI での設定管理**
+- **GUI での設定管理 & ブックマーク URL**
   - 複数の検索クエリの追加・編集・削除・ON/OFF 切り替え
   - ノイズ除外キーワードの設定（タイトル／アブストラクトに一致したら除外）
   - 関連度スコアリング設定（高加点 +5 / 中加点 +2 / 低加点 +1 / 優先ジャーナル・プレプリント +3 / ウォッチ研究者 +4）
-  - **分野別の代表的な論文誌・プレプリントのプリセット選択**（Nature, Science, arXiv, NeurIPS, PRL, Lancet, bioRxiv など）＋自由入力
-  - 取得対象期間（直近 N 日間）、表示上限件数、OpenAlex Polite Pool 用 `mailto` の設定
+  - **分野別の代表的な論文誌・プレプリントのプリセット選択**＋自由入力
+  - **設定ブックマーク URL**: 現在の設定を圧縮した URL パラメータ（`?cfg=...`）を生成し、ブラウザでブックマークするだけで次回アクセス時に自動復元（API キーや Webhook URL は含まれません）
   - YAML 設定ファイルのインポート／エクスポート
-- **新着論文の収集・スコアリング・閲覧**
-  - OpenAlex API からの自動取得（リトライ処理付き）と転置インデックス形式アブストラクトの復元
+- **新着論文の収集・スコアリング・エクスポート**
+  - OpenAlex API からの自動取得（リトライ処理・30分間キャッシュ付き）と転置インデックス形式アブストラクトの復元
   - 重複除外・既読（収集済み）論文の除外・ノイズ除外・関連度スコア降順ソート
   - カード表示／テーブル表示の切り替え
-  - `papers/YYYY-MM-DD.md` へのローカル保存と、ブラウザからの Markdown ダウンロード
-- **日本語3行要約（任意機能）**
-  - 環境変数 `GEMINI_API_KEY` またはサイドバーから Gemini API キーを設定した場合のみ、アブストラクトを日本語で3行要約します。
-  - キー未設定の場合は英語アブストラクトをそのまま表示します。
-- **定期自動収集 & 通知（ローカル版）**
-  - `auto_collect.py` によるヘッドレス自動収集（`papers/YYYY-MM-DD.md` へ保存＋既読更新）
-  - Discord / Slack Webhook による新着上位論文の自動通知
+  - **Markdown（`.md`）および BibTeX（`.bib`）ダウンロード**（ローカル版では `papers/YYYY-MM-DD.md` への保存も対応）
+- **日本語3行要約（任意・モデル変更＆オンデマンド対応）**
+  - 環境変数 `GEMINI_API_KEY` またはサイドバーから Gemini API キーを設定した場合のみ動作します。
+  - 使用する **Gemini モデル名**（デフォルト `gemini-2.5-flash`）や、収集時の **自動要約上限件数**（スコア上位 N 件・0 で自動要約オフ）をサイドバーや `config.yaml` から変更できます。
+  - まだ要約されていない論文は、論文カードの **「✨ 日本語で要約」** ボタンから個別にオンデマンド要約できます（セッション内キャッシュ対応）。
 
 ## セキュリティ・プライバシー設計
 
@@ -37,22 +36,40 @@ OpenAlex API をデータソースとして使用するため、**API キーな�
 - `papers/`（ローカル保存された Markdown レポート）
 - `.env`（環境変数ファイル）
 
-また、Streamlit Community Cloud などの共有環境で稼働する場合は自動で **Web モード** になり、サーバー上のディスクへ設定や既読履歴を一切保存しません（ブラウザセッション内のみ保持＋YAML エクスポートで持ち運び可能）。
+---
+
+## 使い方 1: GitHub Actions で毎朝自動収集する（推奨）
+
+`.github/workflows/collect.yml` が含まれているため、PC を起動していなくても **毎日 日本時間 09:00（UTC 00:00）** および手動実行（Actions タブ → **Run workflow**）で自動収集できます。
+既読 ID（`data/collected_ids.json`）は `actions/cache` で引き継がれるため、リポジトリに個人ログは一切コミットされません。
+
+### 有効化手順
+1. GitHub リポジトリの **Settings → Secrets and variables → Actions → New repository secret** を開きます。
+2. 必要に応じて以下の Secrets を登録します（**すべて任意**。未設定の項目はスキップされエラーになりません）：
+
+| Secret 名 | 必須 | 用途 |
+| --- | --- | --- |
+| `COLLECT_CONFIG_YAML` | 任意 | アプリの「YAML エクスポート」で出力した設定 YAML の中身（未設定時は `config.example.yaml` を使用） |
+| `GEMINI_API_KEY` | 任意 | Gemini API キー（設定時のみ日本語3行要約を実行） |
+| `DISCORD_WEBHOOK_URL` | 任意 | Discord 通知用 Webhook URL |
+| `SLACK_WEBHOOK_URL` | 任意 | Slack 通知用 Incoming Webhook URL |
+
+3. リポジトリの **Actions** タブで **Daily Paper Collection** を有効化し、**Run workflow** から手動テスト実行できます。生成された Markdown レポートは各実行ページの **Artifacts** からもダウンロードできます。
 
 ---
 
-## 使い方 1: Web 版として公開する（Streamlit Community Cloud）
+## 使い方 2: Web 版（Streamlit Community Cloud）
 
-1. [Streamlit Community Cloud](https://share.streamlit.io/) に GitHub アカウントでログインします。
-2. **「New app」** からこのリポジトリ（`kkaakkeehh-beep/Collecting-Papers`）、ブランチ `main`、メインファイル `app.py` を選択してデプロイします。
-3. 自動で **Web モード** として起動します（明示的に切り替えたい場合は環境変数 `APP_MODE=web` または `APP_MODE=local` を設定できます）。
+- 公開中のアプリ: https://collectingpapers.streamlit.app/
+- 自分でデプロイする場合は [Streamlit Community Cloud](https://share.streamlit.io/) で `app.py` を指定してデプロイするだけです（自動で **Web モード** として起動します）。
+- 本番デプロイを軽量化するため、本番依存は `requirements.txt`、テスト用依存（`pytest`）は `requirements-dev.txt` に分離しています。
 
 ---
 
-## 使い方 2: ローカル PC にダウンロードして使う（自動収集対応）
+## 使い方 3: ローカル PC にダウンロードして使う
 
 ### かんたん起動（Windows）
-リポジトリをクローンまたは ZIP ダウンロードし、[`scripts/start_app.bat`](scripts/start_app.bat) をダブルクリックするだけで、仮想環境の作成・パッケージ導入・アプリ起動まで自動で行われます。
+Web 版の **「自動収集アプリ (DL)」** タブから現在の設定を同梱した ZIP（`collecting-papers-local.zip`）を直接ダウンロードするか、リポジトリをクローンして [`scripts/start_app.bat`](scripts/start_app.bat) をダブルクリックするだけで起動します。
 
 ### 手動セットアップ（Windows / macOS / Linux）
 
@@ -66,54 +83,25 @@ python -m venv .venv
 # macOS / Linux
 source .venv/bin/activate
 
+# アプリ実行用パッケージのインストール
 pip install -r requirements.txt
+# （開発・テストを実行する場合はこちら）
+pip install -r requirements-dev.txt
+
 streamlit run app.py
 ```
 
-### ヘッドレス自動収集（`auto_collect.py`）
-
-UI を開かずに `config.local.yaml` を使って自動収集・Markdown 保存・Webhook 通知を実行できます。
+### ヘッドレス自動収集 & ローカル定期実行
 
 ```powershell
-# 通常実行（papers/YYYY-MM-DD.md へ保存＆通知）
+# 手動実行（papers/YYYY-MM-DD.md へ保存＆通知）
 .\.venv\Scripts\python.exe auto_collect.py
 
-# テスト実行（保存・既読更新・通知を行わず結果のみ表示）
+# ドライラン（保存・既読更新・通知を行わず確認）
 .\.venv\Scripts\python.exe auto_collect.py --dry-run
 
-# 対象期間を一時的に14日間に上書き
-.\.venv\Scripts\python.exe auto_collect.py --days 14
-```
-
-### 毎朝の自動収集をスケジュール登録する
-
-#### Windows（タスクスケジューラ）
-PowerShell から付属スクリプトを実行するだけで、毎日指定時刻に自動収集が走るようになります。
-
-```powershell
-# 毎日 08:00 に自動収集を実行するよう登録
+# Windows タスクスケジューラへ毎日 08:00 実行を登録
 .\scripts\register_windows_task.ps1 -Time "08:00"
-
-# 解除したい場合
-.\scripts\register_windows_task.ps1 -Unregister
-```
-
-#### macOS / Linux（cron 例）
-```cron
-0 8 * * * cd /path/to/Collecting-Papers && .venv/bin/python auto_collect.py >> data/auto_collect.log 2>&1
-```
-
-### Discord / Slack Webhook 通知の設定（任意）
-
-ローカル版の「⚙️ 設定管理」タブ下部の通知設定欄に Webhook URL を入力して `config.local.yaml` に保存するか、環境変数 `DISCORD_WEBHOOK_URL` / `SLACK_WEBHOOK_URL` を設定すると、`auto_collect.py` 実行時に新着上位論文が自動通知されます。
-
-### （任意）Gemini API による日本語要約を使う場合
-
-```powershell
-$env:GEMINI_API_KEY="your-api-key"
-streamlit run app.py
-# または自動収集時
-.\.venv\Scripts\python.exe auto_collect.py
 ```
 
 ---
@@ -121,5 +109,6 @@ streamlit run app.py
 ## テストの実行
 
 ```bash
+pip install -r requirements-dev.txt
 pytest -v
 ```

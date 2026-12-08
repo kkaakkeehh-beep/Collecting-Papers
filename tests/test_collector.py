@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -12,7 +12,9 @@ from src.collector import (
     calculate_score,
     collect_papers,
     deduplicate_papers,
+    escape_bibtex,
     fetch_openalex_works,
+    generate_bibtex,
     generate_markdown,
     load_collected_ids,
     reconstruct_abstract,
@@ -292,3 +294,125 @@ class TestRetryAndPipeline:
         saved = save_markdown(md, papers_dir=tmp_path / "papers", date_str="2026-12-08")
         assert saved.exists()
         assert saved.name == "2026-12-08.md"
+
+
+class TestAutoSummaryLimits:
+    def _make_mock_session(self) -> MagicMock:
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.raise_for_status.return_value = None
+        mock_resp.json.return_value = {
+            "results": [
+                {
+                    "id": f"https://openalex.org/W_{i}",
+                    "doi": f"https://doi.org/10.1000/p{i}",
+                    "display_name": f"Paper {i}",
+                    "publication_date": f"2026-12-0{i + 1}",
+                    "authorships": [],
+                    "primary_location": {"source": {"display_name": "arXiv"}},
+                    "abstract_inverted_index": {"abstract": [0], f"body{i}": [1]},
+                }
+                for i in range(4)
+            ]
+        }
+        session = MagicMock()
+        session.get.return_value = mock_resp
+        return session
+
+    def test_auto_summary_respects_max_limit_and_model(self, tmp_path: Path) -> None:
+        config = {
+            "fetch": {"days_back": 7, "max_results_display": 10, "max_results_per_query": 10},
+            "queries": [{"name": "AI", "query": "ai", "enabled": True}],
+            "exclude_keywords": [],
+            "scoring": {},
+            "summary": {"model": "gemini-2.5-pro", "auto_max_papers": 2},
+        }
+        session = self._make_mock_session()
+
+        with patch("src.collector.summarize_abstract_ja", return_value="- 要約テスト") as mock_sum:
+            papers, _ = collect_papers(
+                config=config,
+                exclude_collected=False,
+                collected_ids_path=tmp_path / "ids.json",
+                gemini_api_key="dummy-key",
+                session=session,
+                save_new_ids=False,
+            )
+
+        assert len(papers) == 4
+        assert mock_sum.call_count == 2
+        assert mock_sum.call_args.kwargs["model"] == "gemini-2.5-pro"
+        assert papers[0].summary_ja == "- 要約テスト"
+        assert papers[1].summary_ja == "- 要約テスト"
+        assert papers[2].summary_ja == ""
+        assert papers[3].summary_ja == ""
+
+    def test_auto_summary_zero_disables_automatic_summarization(self, tmp_path: Path) -> None:
+        config = {
+            "fetch": {"days_back": 7, "max_results_display": 10, "max_results_per_query": 10},
+            "queries": [{"name": "AI", "query": "ai", "enabled": True}],
+            "exclude_keywords": [],
+            "scoring": {},
+            "summary": {"model": "gemini-2.5-flash", "auto_max_papers": 0},
+        }
+        session = self._make_mock_session()
+
+        with patch("src.collector.summarize_abstract_ja", return_value="- 要約") as mock_sum:
+            papers, _ = collect_papers(
+                config=config,
+                exclude_collected=False,
+                collected_ids_path=tmp_path / "ids.json",
+                gemini_api_key="dummy-key",
+                session=session,
+                save_new_ids=False,
+            )
+
+        assert len(papers) == 4
+        assert mock_sum.call_count == 0
+        assert all(p.summary_ja == "" for p in papers)
+
+
+class TestBibTeXExport:
+    def test_escape_bibtex_special_chars(self) -> None:
+        raw = r"100% A & B_test #1 $5 {x} ~ ^ \path"
+        escaped = escape_bibtex(raw)
+        assert r"\%" in escaped
+        assert r"\&" in escaped
+        assert r"\_" in escaped
+        assert r"\#" in escaped
+        assert r"\$" in escaped
+        assert r"\{" in escaped and r"\}" in escaped
+        assert r"\textasciitilde{}" in escaped
+        assert r"\textasciicircum{}" in escaped
+        assert r"\textbackslash{}" in escaped
+
+    def test_generate_bibtex_empty_and_deduped_keys(self) -> None:
+        assert "% No papers collected." in generate_bibtex([])
+
+        p1 = Paper(
+            openalex_id="https://openalex.org/W1",
+            doi="https://doi.org/10.1000/a_1",
+            title="A Benchmark for 100% Open & Fast LLMs",
+            authors=["Yoshua Bengio", "Jane Doe"],
+            publication_date="2026-12-08",
+            venue="Nature & Science",
+            abstract="Text",
+        )
+        p2 = Paper(
+            openalex_id="https://openalex.org/W2",
+            doi="",
+            title="The Benchmark Study",
+            authors=["Yoshua Bengio"],
+            publication_date="2026-12-07",
+            venue="arXiv",
+            abstract="Text",
+        )
+        bib = generate_bibtex([p1, p2])
+        assert "@article{bengio2026benchmark," in bib
+        assert "@article{bengio2026benchmark_2," in bib
+        assert r"title = {A Benchmark for 100\% Open \& Fast LLMs}" in bib
+        assert "author = {Yoshua Bengio and Jane Doe}" in bib
+        assert "year = {2026}" in bib
+        assert r"journal = {Nature \& Science}" in bib
+        assert r"doi = {10.1000/a\_1}" in bib
+        assert "url = {https://doi.org/10.1000/a_1}" in bib

@@ -54,3 +54,8 @@ notifications:
   slack_webhook_url: ""
   max_items: 5
   notify_on_empty: false
+
+# Gemini 日本語要約の設定（GEMINI_API_KEY が設定されている場合のみ動作）
+summary:
+  model: "gemini-2.5-flash"
+  auto_max_papers: 5 # 収集時に自動要約するスコア上位件数（0 で自動要約オフ）

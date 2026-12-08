@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import time
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
@@ -416,6 +417,9 @@ def collect_papers(
     progress_callback: Optional[Callable[[float, str], None]] = None,
     save_new_ids: bool = True,
     collected_ids_override: Optional[Set[str]] = None,
+    gemini_model: Optional[str] = None,
+    max_auto_summaries: Optional[int] = None,
+    work_fetcher: Optional[Callable[[str, int, int, str], List[Dict[str, Any]]]] = None,
 ) -> Tuple[List[Paper], Dict[str, Any]]:
     """Run full paper collection pipeline based on config.
 
@@ -461,13 +465,16 @@ def collect_papers(
                 f"クエリ実行中 ({idx + 1}/{len(enabled_queries)}): {q_name}",
             )
         try:
-            works = fetch_openalex_works(
-                query=q_expr,
-                days_back=days_back,
-                per_page=per_query,
-                mailto=mailto,
-                session=client,
-            )
+            if work_fetcher is not None:
+                works = work_fetcher(q_expr, days_back, per_query, mailto)
+            else:
+                works = fetch_openalex_works(
+                    query=q_expr,
+                    days_back=days_back,
+                    per_page=per_query,
+                    mailto=mailto,
+                    session=client,
+                )
             stats["raw_fetched"] += len(works)
             for work in works:
                 all_papers.append(parse_openalex_work(work, q_name))
@@ -510,9 +517,29 @@ def collect_papers(
     effective_gemini_key = (
         gemini_api_key if gemini_api_key is not None else os.environ.get("GEMINI_API_KEY", "")
     )
-    if effective_gemini_key and effective_gemini_key.strip() and result_papers:
-        total = len(result_papers)
-        for idx, paper in enumerate(result_papers):
+    summary_cfg = config.get("summary") or {}
+    effective_model = (
+        str(gemini_model).strip()
+        if gemini_model and str(gemini_model).strip()
+        else str(summary_cfg.get("model") or DEFAULT_GEMINI_MODEL).strip() or DEFAULT_GEMINI_MODEL
+    )
+    if max_auto_summaries is not None:
+        effective_auto_max = max(0, int(max_auto_summaries))
+    else:
+        try:
+            effective_auto_max = max(0, int(summary_cfg.get("auto_max_papers", 5)))
+        except (TypeError, ValueError):
+            effective_auto_max = 5
+
+    if (
+        effective_gemini_key
+        and effective_gemini_key.strip()
+        and result_papers
+        and effective_auto_max > 0
+    ):
+        targets = result_papers[:effective_auto_max]
+        total = len(targets)
+        for idx, paper in enumerate(targets):
             if progress_callback:
                 progress_callback(
                     0.6 + (idx / total) * 0.35,
@@ -522,6 +549,7 @@ def collect_papers(
                 title=paper.title,
                 abstract=paper.abstract,
                 api_key=effective_gemini_key,
+                model=effective_model,
                 session=client,
             )
 
@@ -606,3 +634,96 @@ def save_markdown(
     target_file = target_dir / f"{report_date}.md"
     target_file.write_text(markdown_text, encoding="utf-8")
     return target_file
+
+
+_BIBTEX_STOPWORDS = {"a", "an", "the", "of", "in", "on", "for", "to", "with", "and", "by"}
+
+
+def escape_bibtex(text: str) -> str:
+    """Escape LaTeX/BibTeX special characters safely."""
+    if not text:
+        return ""
+    # Replace backslash first using a temporary placeholder to avoid double-escaping braces
+    placeholder = "\x00BACKSLASH\x00"
+    escaped = text.replace("\\", placeholder)
+    replacements = [
+        ("{", r"\{"),
+        ("}", r"\}"),
+        ("&", r"\&"),
+        ("%", r"\%"),
+        ("$", r"\$"),
+        ("#", r"\#"),
+        ("_", r"\_"),
+        ("~", r"\textasciitilde{}"),
+        ("^", r"\textasciicircum{}"),
+    ]
+    for src, dst in replacements:
+        escaped = escaped.replace(src, dst)
+    return escaped.replace(placeholder, r"\textbackslash{}")
+
+
+def generate_bibtex_key(paper: Paper, used_keys: Set[str]) -> str:
+    """Generate a unique, readable BibTeX citation key for a paper."""
+    if paper.authors:
+        first_author = paper.authors[0].strip()
+        last_token = first_author.split()[-1] if first_author.split() else "anon"
+        author_slug = re.sub(r"[^a-zA-Z0-9]", "", last_token).lower() or "anon"
+    else:
+        author_slug = "anon"
+
+    year_match = re.match(r"(\d{4})", paper.publication_date or "")
+    year_slug = year_match.group(1) if year_match else "nd"
+
+    title_words = re.findall(r"[a-zA-Z0-9]+", (paper.title or "").lower())
+    title_slug = ""
+    for w in title_words:
+        if w not in _BIBTEX_STOPWORDS and len(w) >= 2:
+            title_slug = w[:16]
+            break
+    if not title_slug:
+        title_slug = title_words[0][:16] if title_words else "paper"
+
+    base_key = f"{author_slug}{year_slug}{title_slug}"
+    key = base_key
+    suffix = 2
+    while key in used_keys:
+        key = f"{base_key}_{suffix}"
+        suffix += 1
+    used_keys.add(key)
+    return key
+
+
+def generate_bibtex(papers: List[Paper]) -> str:
+    """Generate a BibTeX (.bib) string from collected papers."""
+    if not papers:
+        return "% No papers collected.\n"
+
+    used_keys: Set[str] = set()
+    entries: List[str] = []
+
+    for paper in papers:
+        key = generate_bibtex_key(paper, used_keys)
+        year_match = re.match(r"(\d{4})", paper.publication_date or "")
+        year_val = year_match.group(1) if year_match else ""
+        authors_val = " and ".join(escape_bibtex(a) for a in paper.authors) if paper.authors else "Unknown"
+        title_val = escape_bibtex(paper.title)
+        journal_val = escape_bibtex(paper.venue or "Unknown Venue")
+        norm_doi = normalize_doi(paper.doi)
+        url_val = paper.doi_url
+
+        fields: List[str] = [
+            f"  title = {{{title_val}}}",
+            f"  author = {{{authors_val}}}",
+        ]
+        if year_val:
+            fields.append(f"  year = {{{year_val}}}")
+        fields.append(f"  journal = {{{journal_val}}}")
+        if norm_doi:
+            fields.append(f"  doi = {{{escape_bibtex(norm_doi)}}}")
+        if url_val:
+            fields.append(f"  url = {{{url_val}}}")
+
+        body = ",\n".join(fields)
+        entries.append(f"@article{{{key},\n{body}\n}}")
+
+    return "\n\n".join(entries) + "\n"

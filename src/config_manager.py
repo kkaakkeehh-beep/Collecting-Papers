@@ -6,7 +6,10 @@ All user edits are persisted strictly to config.local.yaml (gitignored).
 
 from __future__ import annotations
 
+import base64
+import json
 import os
+import zlib
 from copy import deepcopy
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
@@ -15,6 +18,7 @@ import yaml
 
 DEFAULT_EXAMPLE_PATH = Path("config.example.yaml")
 DEFAULT_LOCAL_PATH = Path("config.local.yaml")
+MAX_DECODED_PARAM_BYTES = 64 * 1024  # 64 KiB safety limit for URL params
 
 
 def is_web_mode() -> bool:
@@ -57,6 +61,10 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "slack_webhook_url": "",
         "max_items": 5,
         "notify_on_empty": False,
+    },
+    "summary": {
+        "model": "gemini-2.5-flash",
+        "auto_max_papers": 5,
     },
 }
 
@@ -150,6 +158,16 @@ def normalize_config(raw: Any) -> Dict[str, Any]:
             notif_raw.get("notify_on_empty", False)
         )
 
+    summary_raw = raw.get("summary")
+    if isinstance(summary_raw, dict):
+        model_name = str(summary_raw.get("model") or "").strip()
+        config["summary"]["model"] = model_name or "gemini-2.5-flash"
+        try:
+            auto_max = int(summary_raw.get("auto_max_papers", 5))
+        except (TypeError, ValueError):
+            auto_max = 5
+        config["summary"]["auto_max_papers"] = max(0, min(100, auto_max))
+
     return config
 
 
@@ -209,3 +227,48 @@ def import_config_yaml(yaml_text: str) -> Dict[str, Any]:
     except yaml.YAMLError as exc:
         raise ValueError(f"YAMLの構文エラーです: {exc}") from exc
     return normalize_config(raw)
+
+
+def encode_config_to_param(config: Dict[str, Any]) -> str:
+    """Encode config into a compact zlib + URL-safe Base64 query parameter string.
+
+    Webhook URLs in notifications are stripped before encoding so secrets are not
+    accidentally leaked into shareable/bookmarked URLs.
+    """
+    normalized = normalize_config(config)
+    safe_copy = deepcopy(normalized)
+    safe_copy["notifications"]["discord_webhook_url"] = ""
+    safe_copy["notifications"]["slack_webhook_url"] = ""
+
+    raw_json = json.dumps(safe_copy, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    compressed = zlib.compress(raw_json, level=9)
+    return base64.urlsafe_b64encode(compressed).decode("ascii").rstrip("=")
+
+
+def decode_config_from_param(param: str) -> Dict[str, Any]:
+    """Decode and validate a config dictionary from a URL query parameter string."""
+    if not isinstance(param, str) or not param.strip():
+        raise ValueError("URL設定パラメータが空です。")
+
+    token = param.strip()
+    padding = "=" * (-len(token) % 4)
+    try:
+        compressed = base64.urlsafe_b64decode((token + padding).encode("ascii"))
+    except Exception as exc:
+        raise ValueError(f"Base64デコードに失敗しました: {exc}") from exc
+
+    try:
+        decompressor = zlib.decompressobj()
+        raw_bytes = decompressor.decompress(compressed, MAX_DECODED_PARAM_BYTES + 1)
+        if len(raw_bytes) > MAX_DECODED_PARAM_BYTES or decompressor.unconsumed_tail:
+            raise ValueError("設定パラメータのサイズが上限を超えています。")
+        raw_bytes += decompressor.flush()
+    except zlib.error as exc:
+        raise ValueError(f"圧縮データの展開に失敗しました: {exc}") from exc
+
+    try:
+        parsed = json.loads(raw_bytes.decode("utf-8"))
+    except Exception as exc:
+        raise ValueError(f"JSONの解析に失敗しました: {exc}") from exc
+
+    return normalize_config(parsed)

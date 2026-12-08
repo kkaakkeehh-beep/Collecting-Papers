@@ -7,6 +7,8 @@ from pathlib import Path
 import pytest
 
 from src.config_manager import (
+    decode_config_from_param,
+    encode_config_to_param,
     export_config_yaml,
     import_config_yaml,
     is_web_mode,
@@ -78,11 +80,58 @@ def test_export_and_import_yaml_roundtrip() -> None:
             "max_items": 5,
             "notify_on_empty": False,
         },
+        "summary": {
+            "model": "gemini-2.5-flash",
+            "auto_max_papers": 5,
+        },
     }
 
     dumped = export_config_yaml(original)
     reloaded = import_config_yaml(dumped)
     assert reloaded == original
+
+
+def test_encode_and_decode_config_url_param_strips_webhooks() -> None:
+    cfg = {
+        "fetch": {"days_back": 14, "max_results_display": 30, "max_results_per_query": 20, "mailto": "a@b.com"},
+        "queries": [{"name": "AI", "query": "llm OR transformer", "enabled": True}],
+        "exclude_keywords": ["erratum"],
+        "scoring": {
+            "high_keywords": ["benchmark"],
+            "medium_keywords": ["survey"],
+            "low_keywords": ["review"],
+            "priority_journals": ["Nature", "arXiv"],
+            "watched_authors": ["Yoshua Bengio"],
+        },
+        "notifications": {
+            "discord_webhook_url": "https://discord.com/api/webhooks/secret",
+            "slack_webhook_url": "https://hooks.slack.com/services/secret",
+            "max_items": 3,
+            "notify_on_empty": True,
+        },
+        "summary": {
+            "model": "gemini-2.5-pro",
+            "auto_max_papers": 2,
+        },
+    }
+
+    encoded = encode_config_to_param(cfg)
+    assert isinstance(encoded, str) and len(encoded) > 0
+    assert "secret" not in encoded
+
+    decoded = decode_config_from_param(encoded)
+    assert decoded["fetch"]["days_back"] == 14
+    assert decoded["queries"] == cfg["queries"]
+    assert decoded["summary"] == {"model": "gemini-2.5-pro", "auto_max_papers": 2}
+    # Secrets must be stripped from URL-encoded config
+    assert decoded["notifications"]["discord_webhook_url"] == ""
+    assert decoded["notifications"]["slack_webhook_url"] == ""
+
+
+def test_decode_invalid_url_param_raises_value_error() -> None:
+    for bad in ("", "   ", "!!!not-base64!!!", "YWJjZGVm"):
+        with pytest.raises(ValueError):
+            decode_config_from_param(bad)
 
 
 def test_is_web_mode_env_override(monkeypatch: pytest.MonkeyPatch) -> None:
