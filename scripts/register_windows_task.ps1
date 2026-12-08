@@ -19,7 +19,8 @@ param(
 
 $ErrorActionPreference = "Stop"
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
-$PythonExe = Join-Path $RepoRoot ".venv\Scripts\python.exe"
+$PythonwExe = Join-Path $RepoRoot ".venv\Scripts\pythonw.exe"
+$PythonExe = if (Test-Path $PythonwExe) { $PythonwExe } else { Join-Path $RepoRoot ".venv\Scripts\python.exe" }
 $ScriptPath = Join-Path $RepoRoot "auto_collect.py"
 
 if ($Unregister) {

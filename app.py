@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import html
 import os
-from datetime import date
+from datetime import date, time as dt_time
 from typing import Any, Dict, List, Tuple
 
 import pandas as pd
@@ -36,8 +36,17 @@ from src.config_manager import (
     normalize_config,
     save_config,
 )
+from src.notifier import send_notifications
 from src.packager import build_local_app_zip
 from src.presets import JOURNAL_PRESETS, get_all_preset_journals
+from src.scheduler import (
+    get_schedule_status,
+    is_windows,
+    list_saved_reports,
+    open_papers_folder,
+    register_daily_schedule,
+    unregister_daily_schedule,
+)
 
 st.set_page_config(
     page_title="Collecting Papers — 新着論文収集",
@@ -1130,6 +1139,112 @@ def _render_settings_tab(web_mode: bool) -> None:
                     st.error(f"インポートに失敗しました: {exc}")
 
 
+def _render_local_automation_tab(
+    effective_gemini_key: str,
+    gemini_model: str,
+    auto_max_summaries: int,
+) -> None:
+    st.markdown('<div class="section-heading">自動収集・自動保存スケジュール</div>', unsafe_allow_html=True)
+    st.markdown(
+        '<div class="section-desc">アプリを開いていなくても、毎日決まった時刻に裏側で新着論文を収集し <code>papers/YYYY-MM-DD.md</code> へ自動保存します（Slack / Discord 通知設定にも対応）。</div>',
+        unsafe_allow_html=True,
+    )
+
+    status = get_schedule_status()
+    col_sched, col_now = st.columns(2)
+
+    with col_sched:
+        if status.get("registered"):
+            next_run = status.get("next_run") or "確認中"
+            st.success(f"自動収集は **ON** です（次回実行予定: {next_run}）")
+        else:
+            st.info("自動収集スケジュールは現在 **OFF** です。")
+
+        selected_time = st.time_input(
+            "毎日自動収集を実行する時刻",
+            value=dt_time(8, 0),
+            step=900,
+            key="local_auto_time",
+        )
+        time_str = selected_time.strftime("%H:%M")
+
+        b_c1, b_c2 = st.columns(2)
+        with b_c1:
+            if st.button(
+                f"毎日 {time_str} で自動収集を ON",
+                type="primary",
+                use_container_width=True,
+                disabled=not is_windows(),
+            ):
+                ok, msg = register_daily_schedule(time_str=time_str)
+                if ok:
+                    st.success(msg)
+                    st.rerun()
+                else:
+                    st.error(msg)
+        with b_c2:
+            if st.button(
+                "自動収集を OFF にする",
+                use_container_width=True,
+                disabled=not status.get("registered", False),
+            ):
+                ok, msg = unregister_daily_schedule()
+                if ok:
+                    st.info(msg)
+                    st.rerun()
+                else:
+                    st.error(msg)
+
+    with col_now:
+        st.markdown(
+            '<div class="feature-card">'
+            "<h4>今すぐ自動収集＆ローカル保存</h4>"
+            "<p>現在の設定で新着論文を収集し、<code>papers/YYYY-MM-DD.md</code> に保存します。Webhook が設定されていれば通知も送信します。</p>"
+            "</div>",
+            unsafe_allow_html=True,
+        )
+        st.markdown("<div style='height:0.65rem'></div>", unsafe_allow_html=True)
+        run_c1, run_c2 = st.columns(2)
+        with run_c1:
+            if st.button("今すぐ収集して保存", type="primary", use_container_width=True):
+                with st.spinner("新着論文を収集・保存しています..."):
+                    papers, stats = collect_papers(
+                        config=st.session_state.config,
+                        exclude_collected=True,
+                        collected_ids_path=DEFAULT_COLLECTED_IDS_PATH,
+                        gemini_api_key=effective_gemini_key,
+                        save_new_ids=True,
+                        gemini_model=gemini_model,
+                        max_auto_summaries=auto_max_summaries,
+                    )
+                    today_str = date.today().isoformat()
+                    md_text = generate_markdown(papers, date_str=today_str)
+                    saved_path = save_markdown(md_text, DEFAULT_PAPERS_DIR, date_str=today_str)
+                    notif = send_notifications(st.session_state.config, papers, date_str=today_str)
+                    st.session_state.papers = papers
+                    st.session_state.last_stats = stats
+                notified = [k for k, v in notif.items() if v]
+                extra = f" / 通知送信: {', '.join(notified)}" if notified else ""
+                st.success(f"{len(papers)} 件を `{saved_path}` に保存しました{extra}")
+        with run_c2:
+            if st.button("保存フォルダ (papers/) を開く", use_container_width=True):
+                if open_papers_folder(DEFAULT_PAPERS_DIR):
+                    st.toast("papers フォルダを開きました。")
+                else:
+                    st.info(f"保存先: `{DEFAULT_PAPERS_DIR.resolve()}`")
+
+    st.divider()
+    st.markdown('<div class="section-heading">保存済みの論文レポート（papers/）</div>', unsafe_allow_html=True)
+    saved_files = list_saved_reports(DEFAULT_PAPERS_DIR, limit=15)
+    if not saved_files:
+        st.caption("まだ保存済みのレポートはありません。「今すぐ収集して保存」または自動収集を実行するとここに一覧表示されます。")
+    else:
+        for report_path in saved_files:
+            with st.expander(f"{report_path.name}"):
+                content = report_path.read_text(encoding="utf-8")
+                st.markdown(content)
+
+
 def _render_download_tab() -> None:
     st.markdown('<div class="section-heading">自動収集アプリをダウンロードして使う</div>', unsafe_allow_html=True)
     st.markdown(
@@ -1221,8 +1336,9 @@ def main() -> None:
 
     effective_gemini_key, gemini_model, auto_max_summaries = _render_sidebar(web_mode)
 
-    tab_collect, tab_settings, tab_download = st.tabs(
-        ["論文収集", "設定", "自動収集アプリ (DL)"]
+    third_tab_label = "自動収集アプリ (DL)" if web_mode else "自動収集"
+    tab_collect, tab_settings, tab_third = st.tabs(
+        ["論文収集", "設定", third_tab_label]
     )
     with tab_collect:
         _render_collection_tab(
@@ -1233,8 +1349,15 @@ def main() -> None:
         )
     with tab_settings:
         _render_settings_tab(web_mode)
-    with tab_download:
-        _render_download_tab()
+    with tab_third:
+        if web_mode:
+            _render_download_tab()
+        else:
+            _render_local_automation_tab(
+                effective_gemini_key,
+                gemini_model,
+                auto_max_summaries,
+            )
 
 
 if __name__ == "__main__":

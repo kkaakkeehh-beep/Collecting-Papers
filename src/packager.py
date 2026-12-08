@@ -26,6 +26,7 @@ BUNDLE_FILES = (
     "src/notifier.py",
     "src/packager.py",
     "src/presets.py",
+    "src/scheduler.py",
     "scripts/start_app.bat",
     "scripts/register_windows_task.ps1",
 )
