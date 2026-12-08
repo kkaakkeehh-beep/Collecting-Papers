@@ -109,6 +109,18 @@ def run_auto_collect(argv: Optional[List[str]] = None) -> int:
     for err in stats.get("errors") or []:
         print(f"[WARN] {err}", file=sys.stderr)
 
+    # If all enabled queries failed (e.g., offline), return non-zero so Task Scheduler retries
+    if (
+        stats["queries_run"] > 0
+        and stats["raw_fetched"] == 0
+        and len(stats["errors"]) >= stats["queries_run"]
+    ):
+        print(
+            "[ERROR] すべてのクエリ取得に失敗しました（オフライン等の可能性があります）。",
+            file=sys.stderr,
+        )
+        return 1
+
     print(
         f"[Collecting Papers] 完了: 表示 {stats['returned']} 件 "
         f"(生取得 {stats['raw_fetched']} / 重複除外後 {stats['after_dedup']} / "
