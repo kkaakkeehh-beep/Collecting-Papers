@@ -27,7 +27,9 @@ BUNDLE_FILES = (
     "src/packager.py",
     "src/presets.py",
     "src/scheduler.py",
+    "assets/app_icon.ico",
     "scripts/start_app.bat",
+    "scripts/install_shortcut.ps1",
     "scripts/register_windows_task.ps1",
 )
 
