@@ -60,7 +60,7 @@ html, body, [class*="css"] {
 
 .block-container {
     max-width: 1120px;
-    padding-top: 2rem;
+    padding-top: 3.25rem;
     padding-bottom: 4rem;
 }
 
@@ -483,22 +483,19 @@ def _render_sidebar(web_mode: bool) -> Tuple[str, str, int]:
         )
         st.caption(f"既読として記録済み: **{len(collected_ids)} 件**")
 
-        sb_col1, sb_col2 = st.columns(2)
-        with sb_col1:
-            if st.button(
-                "既読リセット",
-                use_container_width=True,
-                disabled=len(collected_ids) == 0,
-            ):
-                if web_mode:
-                    st.session_state.session_collected_ids = set()
-                else:
-                    save_collected_ids([], DEFAULT_COLLECTED_IDS_PATH)
-                st.rerun()
-        with sb_col2:
-            if st.button("キャッシュ削除", use_container_width=True):
-                _cached_fetch_openalex_works.clear()
-                st.toast("検索キャッシュをクリアしました。")
+        if st.button(
+            "既読履歴をリセット",
+            use_container_width=True,
+            disabled=len(collected_ids) == 0,
+        ):
+            if web_mode:
+                st.session_state.session_collected_ids = set()
+            else:
+                save_collected_ids([], DEFAULT_COLLECTED_IDS_PATH)
+            st.rerun()
+        if st.button("検索キャッシュを削除", use_container_width=True):
+            _cached_fetch_openalex_works.clear()
+            st.toast("検索キャッシュをクリアしました。")
 
         if web_mode:
             st.divider()
