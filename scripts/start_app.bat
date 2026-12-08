@@ -2,12 +2,11 @@
 setlocal
 cd /d "%~dp0.."
 
-echo ========================================
-echo  Collecting Papers - Local Launcher
-echo ========================================
-
 if exist ".venv\Scripts\streamlit.exe" goto :RUN_APP
 
+echo ========================================
+echo  Collecting Papers - First-Time Setup
+echo ========================================
 echo [1/2] Creating Python virtual environment (.venv)...
 where py >nul 2>&1
 if %errorlevel%==0 (
@@ -31,6 +30,9 @@ if errorlevel 1 (
 )
 
 :RUN_APP
-echo Starting Streamlit app...
-".venv\Scripts\streamlit.exe" run app.py
-pause
+if exist ".venv\Scripts\pythonw.exe" (
+    start "" ".venv\Scripts\pythonw.exe" "launch_desktop.py"
+) else (
+    ".venv\Scripts\python.exe" "launch_desktop.py"
+)
+exit /b 0

@@ -22,6 +22,7 @@ def test_build_local_app_zip_contains_core_files_and_sanitized_config() -> None:
         names = set(zf.namelist())
         assert "Collecting-Papers/app.py" in names
         assert "Collecting-Papers/auto_collect.py" in names
+        assert "Collecting-Papers/launch_desktop.py" in names
         assert "Collecting-Papers/scripts/start_app.bat" in names
         assert "Collecting-Papers/scripts/register_windows_task.ps1" in names
         assert "Collecting-Papers/config.local.yaml" in names

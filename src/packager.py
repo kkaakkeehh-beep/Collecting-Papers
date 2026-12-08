@@ -14,6 +14,7 @@ from src.config_manager import export_config_yaml, normalize_config
 BUNDLE_FILES = (
     "app.py",
     "auto_collect.py",
+    "launch_desktop.py",
     "config.example.yaml",
     "requirements.txt",
     "README.md",
