@@ -1,0 +1,85 @@
+"""Unit tests for src/config_manager.py."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from src.config_manager import (
+    export_config_yaml,
+    import_config_yaml,
+    load_config,
+    save_config,
+)
+
+
+def test_load_falls_back_to_example_and_saves_to_local(tmp_path: Path) -> None:
+    example_path = tmp_path / "config.example.yaml"
+    local_path = tmp_path / "config.local.yaml"
+
+    example_path.write_text(
+        """
+fetch:
+  days_back: 10
+  max_results_display: 30
+  mailto: ""
+queries:
+  - name: "Sample"
+    query: "solar cell"
+    enabled: true
+exclude_keywords:
+  - "erratum"
+scoring:
+  high_keywords:
+    - "perovskite"
+""",
+        encoding="utf-8",
+    )
+
+    cfg, source = load_config(local_path=local_path, example_path=example_path)
+    assert source == "example"
+    assert cfg["fetch"]["days_back"] == 10
+    assert cfg["queries"][0]["name"] == "Sample"
+
+    cfg["fetch"]["days_back"] = 14
+    save_config(cfg, local_path=local_path)
+    assert local_path.exists()
+
+    cfg2, source2 = load_config(local_path=local_path, example_path=example_path)
+    assert source2 == "local"
+    assert cfg2["fetch"]["days_back"] == 14
+
+
+def test_export_and_import_yaml_roundtrip() -> None:
+    original = {
+        "fetch": {
+            "days_back": 5,
+            "max_results_display": 20,
+            "max_results_per_query": 15,
+            "mailto": "test@example.com",
+        },
+        "queries": [
+            {"name": "Q1", "query": "machine learning", "enabled": True},
+        ],
+        "exclude_keywords": ["retracted"],
+        "scoring": {
+            "high_keywords": ["benchmark"],
+            "medium_keywords": ["survey"],
+            "low_keywords": ["review"],
+            "priority_journals": ["Nature"],
+            "watched_authors": ["Alice Smith"],
+        },
+    }
+
+    dumped = export_config_yaml(original)
+    reloaded = import_config_yaml(dumped)
+    assert reloaded == original
+
+
+def test_import_invalid_yaml_raises_value_error() -> None:
+    with pytest.raises(ValueError):
+        import_config_yaml("")
+
+    with pytest.raises(ValueError):
+        import_config_yaml("- just a list, not a mapping")

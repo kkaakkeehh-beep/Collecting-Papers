@@ -1,0 +1,1 @@
+"""Collecting Papers application package."""

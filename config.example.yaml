@@ -1,0 +1,47 @@
+# 汎用・新着論文収集アプリ サンプル設定ファイル
+# 初回起動時にテンプレートとして読み込まれます。
+# アプリ上で設定を保存すると config.local.yaml（Git管理対象外）に書き出されます。
+
+fetch:
+  days_back: 7
+  max_results_display: 50
+  max_results_per_query: 25
+  mailto: "" # OpenAlex Polite Pool 用のメールアドレス（任意）
+
+queries:
+  - name: "AI & Foundation Models"
+    query: "large language model OR foundation model"
+    enabled: true
+  - name: "Renewable Energy Storage"
+    query: "solid-state battery OR grid energy storage"
+    enabled: true
+  - name: "Climate & Carbon Capture"
+    query: "direct air capture OR carbon sequestration"
+    enabled: false
+
+exclude_keywords:
+  - "retracted"
+  - "erratum"
+  - "corrigendum"
+  - "editorial"
+
+scoring:
+  high_keywords: # +5
+    - "benchmark"
+    - "open-source"
+    - "energy efficiency"
+  medium_keywords: # +2
+    - "survey"
+    - "optimization"
+    - "dataset"
+  low_keywords: # +1
+    - "review"
+    - "framework"
+  priority_journals: # +3
+    - "Nature"
+    - "Science"
+    - "Nature Energy"
+    - "arXiv"
+  watched_authors: # +4
+    - "Yoshua Bengio"
+    - "Fei-Fei Li"
