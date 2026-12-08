@@ -6,6 +6,7 @@ All user edits are persisted strictly to config.local.yaml (gitignored).
 
 from __future__ import annotations
 
+import os
 from copy import deepcopy
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
@@ -14,6 +15,26 @@ import yaml
 
 DEFAULT_EXAMPLE_PATH = Path("config.example.yaml")
 DEFAULT_LOCAL_PATH = Path("config.local.yaml")
+
+
+def is_web_mode() -> bool:
+    """Detect whether the app runs in shared web mode (e.g. Streamlit Community Cloud).
+
+    Set APP_MODE=web to force web mode, or APP_MODE=local to force local mode.
+    """
+    explicit = os.environ.get("APP_MODE", "").strip().lower()
+    if explicit == "web":
+        return True
+    if explicit == "local":
+        return False
+
+    # Heuristic detection for Streamlit Community Cloud
+    if os.environ.get("STREAMLIT_SHARING_MODE") or os.environ.get("IS_STREAMLIT_CLOUD"):
+        return True
+    if Path("/mount/src").exists():
+        return True
+    return False
+
 
 DEFAULT_CONFIG: Dict[str, Any] = {
     "fetch": {
@@ -30,6 +51,12 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "low_keywords": [],
         "priority_journals": [],
         "watched_authors": [],
+    },
+    "notifications": {
+        "discord_webhook_url": "",
+        "slack_webhook_url": "",
+        "max_items": 5,
+        "notify_on_empty": False,
     },
 }
 
@@ -105,6 +132,23 @@ def normalize_config(raw: Any) -> Dict[str, Any]:
             "watched_authors",
         ):
             config["scoring"][key] = _clean_str_list(scoring_raw.get(key))
+
+    notif_raw = raw.get("notifications")
+    if isinstance(notif_raw, dict):
+        config["notifications"]["discord_webhook_url"] = str(
+            notif_raw.get("discord_webhook_url") or ""
+        ).strip()
+        config["notifications"]["slack_webhook_url"] = str(
+            notif_raw.get("slack_webhook_url") or ""
+        ).strip()
+        try:
+            max_items = int(notif_raw.get("max_items", 5))
+        except (TypeError, ValueError):
+            max_items = 5
+        config["notifications"]["max_items"] = max(1, min(20, max_items))
+        config["notifications"]["notify_on_empty"] = bool(
+            notif_raw.get("notify_on_empty", False)
+        )
 
     return config
 

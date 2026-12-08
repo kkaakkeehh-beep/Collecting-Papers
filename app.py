@@ -24,10 +24,12 @@ from src.config_manager import (
     DEFAULT_LOCAL_PATH,
     export_config_yaml,
     import_config_yaml,
+    is_web_mode,
     load_config,
     normalize_config,
     save_config,
 )
+from src.presets import JOURNAL_PRESETS, get_all_preset_journals
 
 st.set_page_config(
     page_title="新着論文収集アプリ | Collecting Papers",
@@ -44,11 +46,19 @@ def _list_to_lines(items: List[str]) -> str:
     return "\n".join(items or [])
 
 
-def _init_session_state() -> None:
+def _init_session_state(web_mode: bool) -> None:
     if "config" not in st.session_state:
-        cfg, source = load_config(DEFAULT_LOCAL_PATH, DEFAULT_EXAMPLE_PATH)
-        st.session_state.config = cfg
-        st.session_state.config_source = source
+        if web_mode:
+            cfg, source = load_config(
+                local_path=DEFAULT_EXAMPLE_PATH,
+                example_path=DEFAULT_EXAMPLE_PATH,
+            )
+            st.session_state.config = cfg
+            st.session_state.config_source = "web_session"
+        else:
+            cfg, source = load_config(DEFAULT_LOCAL_PATH, DEFAULT_EXAMPLE_PATH)
+            st.session_state.config = cfg
+            st.session_state.config_source = source
     if "papers" not in st.session_state:
         st.session_state.papers = []
     if "last_stats" not in st.session_state:
@@ -57,19 +67,24 @@ def _init_session_state() -> None:
         st.session_state.gemini_api_key = ""
     if "config_version" not in st.session_state:
         st.session_state.config_version = 0
+    if "session_collected_ids" not in st.session_state:
+        st.session_state.session_collected_ids = set()
 
 
-def _render_sidebar() -> str:
+def _render_sidebar(web_mode: bool) -> str:
     with st.sidebar:
         st.header("🧭 ステータス・オプション")
 
-        source = st.session_state.config_source
-        if source == "local":
-            st.success("設定元: `config.local.yaml`")
-        elif source == "example":
-            st.info("設定元: `config.example.yaml`（初回テンプレート）")
+        if web_mode:
+            st.info("🌐 **Web モード**（共有環境）\n\n設定・既読履歴はこのブラウザのセッション内のみ保持されます。YAML エクスポートで設定を手元に保存できます。")
         else:
-            st.warning("設定元: デフォルト設定")
+            source = st.session_state.config_source
+            if source == "local":
+                st.success("💻 **ローカルモード**\n\n設定元: `config.local.yaml`")
+            elif source == "example":
+                st.info("💻 **ローカルモード**\n\n設定元: `config.example.yaml`（初回テンプレート）")
+            else:
+                st.warning("💻 **ローカルモード**\n\n設定元: デフォルト設定")
 
         st.divider()
         st.subheader("🤖 日本語要約（任意）")
@@ -90,12 +105,26 @@ def _render_sidebar() -> str:
 
         st.divider()
         st.subheader("🗂️ 既読（収集済み）管理")
-        collected_ids = load_collected_ids(DEFAULT_COLLECTED_IDS_PATH)
+        if web_mode:
+            collected_ids = st.session_state.session_collected_ids
+        else:
+            collected_ids = load_collected_ids(DEFAULT_COLLECTED_IDS_PATH)
+
         st.metric("記録済み論文ID数", len(collected_ids))
         if st.button("既読履歴をリセット", use_container_width=True, disabled=len(collected_ids) == 0):
-            save_collected_ids([], DEFAULT_COLLECTED_IDS_PATH)
+            if web_mode:
+                st.session_state.session_collected_ids = set()
+            else:
+                save_collected_ids([], DEFAULT_COLLECTED_IDS_PATH)
             st.success("既読履歴をリセットしました。")
             st.rerun()
+
+        if web_mode:
+            st.divider()
+            st.caption(
+                "💡 **毎朝の自動収集を使いたい場合**\n\n"
+                "GitHub からアプリをダウンロードしてローカル実行すると、`auto_collect.py` による定期自動収集や Discord / Slack 通知が利用できます。"
+            )
 
     return effective_key
 
@@ -172,7 +201,7 @@ def _render_paper_table(papers: List[Paper]) -> None:
     )
 
 
-def _render_collection_tab(effective_gemini_key: str) -> None:
+def _render_collection_tab(effective_gemini_key: str, web_mode: bool) -> None:
     config = st.session_state.config
     enabled_queries = [
         q for q in config.get("queries", []) if q.get("enabled", True) and q.get("query", "").strip()
@@ -219,8 +248,13 @@ def _render_collection_tab(effective_gemini_key: str) -> None:
             collected_ids_path=DEFAULT_COLLECTED_IDS_PATH,
             gemini_api_key=effective_gemini_key,
             progress_callback=on_progress,
-            save_new_ids=save_new_ids,
+            save_new_ids=(save_new_ids and not web_mode),
+            collected_ids_override=st.session_state.session_collected_ids if web_mode else None,
         )
+        if web_mode and save_new_ids:
+            for paper in papers:
+                st.session_state.session_collected_ids.update(paper.identity_keys())
+
         st.session_state.papers = papers
         st.session_state.last_stats = stats
         progress_bar.empty()
@@ -248,19 +282,29 @@ def _render_collection_tab(effective_gemini_key: str) -> None:
     today_str = date.today().isoformat()
     md_content = generate_markdown(papers, date_str=today_str)
 
-    act_col1, act_col2, _ = st.columns([2, 2, 4])
-    with act_col1:
-        if st.button(f"💾 papers/{today_str}.md にローカル保存", use_container_width=True):
-            saved_path = save_markdown(md_content, DEFAULT_PAPERS_DIR, date_str=today_str)
-            st.success(f"保存しました: `{saved_path}`")
-    with act_col2:
+    if web_mode:
         st.download_button(
-            label=f"⬇️ Markdownをダウンロード ({today_str}.md)",
+            label=f"⬇️ Markdownレポートをダウンロード ({today_str}.md)",
             data=md_content.encode("utf-8"),
             file_name=f"{today_str}.md",
             mime="text/markdown",
+            type="primary",
             use_container_width=True,
         )
+    else:
+        act_col1, act_col2, _ = st.columns([2, 2, 4])
+        with act_col1:
+            if st.button(f"💾 papers/{today_str}.md にローカル保存", use_container_width=True):
+                saved_path = save_markdown(md_content, DEFAULT_PAPERS_DIR, date_str=today_str)
+                st.success(f"保存しました: `{saved_path}`")
+        with act_col2:
+            st.download_button(
+                label=f"⬇️ Markdownをダウンロード ({today_str}.md)",
+                data=md_content.encode("utf-8"),
+                file_name=f"{today_str}.md",
+                mime="text/markdown",
+                use_container_width=True,
+            )
 
     st.divider()
     if view_mode == "カード表示":
@@ -269,7 +313,7 @@ def _render_collection_tab(effective_gemini_key: str) -> None:
         _render_paper_table(papers)
 
 
-def _render_settings_tab() -> None:
+def _render_settings_tab(web_mode: bool) -> None:
     cfg = st.session_state.config
     ver = st.session_state.config_version
 
@@ -288,13 +332,20 @@ def _render_settings_tab() -> None:
                     imported = import_config_yaml(raw_text)
                     st.session_state.config = imported
                     st.session_state.config_version += 1
-                    st.success("YAML設定を読み込みました。「config.local.yaml に保存」で永続化できます。")
+                    msg = (
+                        "YAML設定を読み込みました。"
+                        if web_mode
+                        else "YAML設定を読み込みました。「config.local.yaml に保存」で永続化できます。"
+                    )
+                    st.success(msg)
                     st.rerun()
                 except Exception as exc:
                     st.error(f"インポートに失敗しました: {exc}")
 
     with exp_col:
-        st.write("現在の設定を YAML ファイルとしてダウンロードできます。")
+        st.write(
+            "現在の設定を YAML ファイルとしてダウンロードできます（Web 版のバックアップやローカル版への移行に便利です）。"
+        )
         st.download_button(
             label="⬇️ 現在の設定をYAMLエクスポート",
             data=export_config_yaml(cfg).encode("utf-8"),
@@ -328,7 +379,7 @@ def _render_settings_tab() -> None:
     exclude_text = st.text_area(
         "タイトルまたはアブストラクトに含まれる場合に除外するキーワード（1行に1つ）",
         value=_list_to_lines(cfg.get("exclude_keywords", [])),
-        height=120,
+        height=110,
         key=f"exclude_keywords_{ver}",
     )
 
@@ -340,37 +391,69 @@ def _render_settings_tab() -> None:
         high_kw_text = st.text_area(
             "高加点 (+5) キーワード（1行に1つ）",
             value=_list_to_lines(scoring.get("high_keywords", [])),
-            height=150,
+            height=140,
             key=f"high_kw_{ver}",
         )
     with s_col2:
         med_kw_text = st.text_area(
             "中加点 (+2) キーワード（1行に1つ）",
             value=_list_to_lines(scoring.get("medium_keywords", [])),
-            height=150,
+            height=140,
             key=f"med_kw_{ver}",
         )
     with s_col3:
         low_kw_text = st.text_area(
             "低加点 (+1) キーワード（1行に1つ）",
             value=_list_to_lines(scoring.get("low_keywords", [])),
-            height=150,
+            height=140,
             key=f"low_kw_{ver}",
         )
 
     s_col4, s_col5 = st.columns(2)
     with s_col4:
+        st.markdown("**優先ジャーナル・プレプリント (+3)**")
+        preset_categories = ["すべて表示"] + list(JOURNAL_PRESETS.keys())
+        selected_cat = st.selectbox(
+            "分野プリセットから絞り込み",
+            options=preset_categories,
+            key=f"journal_preset_cat_{ver}",
+        )
+        preset_options = (
+            get_all_preset_journals()
+            if selected_cat == "すべて表示"
+            else JOURNAL_PRESETS[selected_cat]
+        )
+        selected_presets = st.multiselect(
+            "代表的な論文誌・プレプリントを選択して追加",
+            options=preset_options,
+            placeholder="例: Nature, Science, arXiv, NeurIPS ...",
+            key=f"journal_preset_multi_{ver}",
+        )
+        if st.button(
+            "➕ 選択した論文誌を下のリストに追加",
+            key=f"add_preset_journals_{ver}",
+            disabled=len(selected_presets) == 0,
+        ):
+            current_list = list(scoring.get("priority_journals", []))
+            for j in selected_presets:
+                if j not in current_list:
+                    current_list.append(j)
+            st.session_state.config["scoring"]["priority_journals"] = current_list
+            st.session_state.config_version += 1
+            st.rerun()
+
         journals_text = st.text_area(
-            "優先ジャーナル・プレプリント (+3)（1行に1つ）",
+            "優先ジャーナル・プレプリント一覧（1行に1つ・自由入力可）",
             value=_list_to_lines(scoring.get("priority_journals", [])),
             height=140,
             key=f"journals_{ver}",
         )
     with s_col5:
+        st.markdown("**ウォッチ研究者 (+4)**")
         authors_text = st.text_area(
-            "ウォッチ研究者 (+4)（1行に1つ）",
+            "注目する研究者名（1行に1つ・英語表記推奨）",
             value=_list_to_lines(scoring.get("watched_authors", [])),
-            height=140,
+            height=260,
             key=f"authors_{ver}",
         )
 
@@ -413,10 +496,61 @@ def _render_settings_tab() -> None:
             key=f"mailto_{ver}",
         )
 
+    notif_cfg = cfg.get("notifications", {})
+    discord_url = str(notif_cfg.get("discord_webhook_url", ""))
+    slack_url = str(notif_cfg.get("slack_webhook_url", ""))
+    notif_max_items = int(notif_cfg.get("max_items", 5))
+    notify_on_empty = bool(notif_cfg.get("notify_on_empty", False))
+
+    if not web_mode:
+        st.divider()
+        st.subheader("🔔 ローカル自動収集時の通知設定（任意）")
+        st.caption(
+            "`auto_collect.py` を定期実行した際に、上位論文を Discord / Slack へ通知できます（`config.local.yaml` に保存され Git には含まれません）。"
+        )
+        n_col1, n_col2 = st.columns(2)
+        with n_col1:
+            discord_url = st.text_input(
+                "Discord Webhook URL",
+                value=discord_url,
+                type="password",
+                placeholder="https://discord.com/api/webhooks/...",
+                key=f"discord_url_{ver}",
+            )
+        with n_col2:
+            slack_url = st.text_input(
+                "Slack Incoming Webhook URL",
+                value=slack_url,
+                type="password",
+                placeholder="https://hooks.slack.com/services/...",
+                key=f"slack_url_{ver}",
+            )
+        n_col3, n_col4 = st.columns(2)
+        with n_col3:
+            notif_max_items = st.number_input(
+                "通知に含める上位件数",
+                min_value=1,
+                max_value=20,
+                value=notif_max_items,
+                step=1,
+                key=f"notif_max_items_{ver}",
+            )
+        with n_col4:
+            notify_on_empty = st.checkbox(
+                "新着0件のときも通知する",
+                value=notify_on_empty,
+                key=f"notify_on_empty_{ver}",
+            )
+
     st.divider()
     btn_col1, btn_col2 = st.columns([3, 1])
+    save_label = (
+        "✅ 設定をこのセッションに適用"
+        if web_mode
+        else "💾 設定を config.local.yaml に保存"
+    )
     with btn_col1:
-        if st.button("💾 設定を config.local.yaml に保存", type="primary", use_container_width=True):
+        if st.button(save_label, type="primary", use_container_width=True):
             parsed_queries: List[Dict[str, Any]] = []
             for _, row in edited_queries_df.iterrows():
                 q_name = str(row.get("name") or "").strip() if pd.notna(row.get("name")) else ""
@@ -444,12 +578,23 @@ def _render_settings_tab() -> None:
                         "priority_journals": _lines_to_list(journals_text),
                         "watched_authors": _lines_to_list(authors_text),
                     },
+                    "notifications": {
+                        "discord_webhook_url": discord_url.strip(),
+                        "slack_webhook_url": slack_url.strip(),
+                        "max_items": int(notif_max_items),
+                        "notify_on_empty": bool(notify_on_empty),
+                    },
                 }
             )
-            save_config(new_config, DEFAULT_LOCAL_PATH)
             st.session_state.config = new_config
-            st.session_state.config_source = "local"
-            st.success("`config.local.yaml` に設定を保存しました（Git管理対象外）。")
+            if web_mode:
+                st.success(
+                    "設定をこのセッションに適用しました。次回以降も使いたい場合は上の「YAMLエクスポート」から手元に保存してください。"
+                )
+            else:
+                save_config(new_config, DEFAULT_LOCAL_PATH)
+                st.session_state.config_source = "local"
+                st.success("`config.local.yaml` に設定を保存しました（Git管理対象外）。")
 
     with btn_col2:
         if st.button("🔄 サンプル設定に戻す", use_container_width=True):
@@ -459,25 +604,26 @@ def _render_settings_tab() -> None:
             )
             st.session_state.config = example_cfg
             st.session_state.config_version += 1
-            st.info("`config.example.yaml` の内容を読み込みました。反映するには保存ボタンを押してください。")
+            st.info("`config.example.yaml` の内容を読み込みました。")
             st.rerun()
 
 
 def main() -> None:
-    _init_session_state()
+    web_mode = is_web_mode()
+    _init_session_state(web_mode)
 
     st.title("📚 汎用・新着論文収集アプリ")
     st.caption(
         "OpenAlex API から最新論文を収集し、独自のキーワード・優先誌・研究者設定で関連度スコアリングします。"
     )
 
-    effective_gemini_key = _render_sidebar()
+    effective_gemini_key = _render_sidebar(web_mode)
 
     tab_collect, tab_settings = st.tabs(["📚 収集・一覧", "⚙️ 設定管理"])
     with tab_collect:
-        _render_collection_tab(effective_gemini_key)
+        _render_collection_tab(effective_gemini_key, web_mode)
     with tab_settings:
-        _render_settings_tab()
+        _render_settings_tab(web_mode)
 
 
 if __name__ == "__main__":

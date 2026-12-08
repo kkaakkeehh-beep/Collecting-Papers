@@ -9,9 +9,11 @@ import pytest
 from src.config_manager import (
     export_config_yaml,
     import_config_yaml,
+    is_web_mode,
     load_config,
     save_config,
 )
+from src.presets import JOURNAL_PRESETS, get_all_preset_journals
 
 
 def test_load_falls_back_to_example_and_saves_to_local(tmp_path: Path) -> None:
@@ -70,11 +72,32 @@ def test_export_and_import_yaml_roundtrip() -> None:
             "priority_journals": ["Nature"],
             "watched_authors": ["Alice Smith"],
         },
+        "notifications": {
+            "discord_webhook_url": "",
+            "slack_webhook_url": "",
+            "max_items": 5,
+            "notify_on_empty": False,
+        },
     }
 
     dumped = export_config_yaml(original)
     reloaded = import_config_yaml(dumped)
     assert reloaded == original
+
+
+def test_is_web_mode_env_override(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("APP_MODE", "web")
+    assert is_web_mode() is True
+    monkeypatch.setenv("APP_MODE", "local")
+    assert is_web_mode() is False
+
+
+def test_journal_presets_non_empty_and_unique() -> None:
+    assert len(JOURNAL_PRESETS) >= 4
+    all_journals = get_all_preset_journals()
+    assert "Nature" in all_journals
+    assert "arXiv" in all_journals
+    assert len(all_journals) == len(set(all_journals))
 
 
 def test_import_invalid_yaml_raises_value_error() -> None:

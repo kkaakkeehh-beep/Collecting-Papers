@@ -45,3 +45,12 @@ scoring:
   watched_authors: # +4
     - "Yoshua Bengio"
     - "Fei-Fei Li"
+
+# ローカル自動収集（auto_collect.py）時の通知設定（任意）
+# 環境変数 DISCORD_WEBHOOK_URL / SLACK_WEBHOOK_URL でも指定できます。
+# ※Webhook URLは必ず config.local.yaml または環境変数に設定し、Gitにコミットしないでください。
+notifications:
+  discord_webhook_url: ""
+  slack_webhook_url: ""
+  max_items: 5
+  notify_on_empty: false

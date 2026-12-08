@@ -415,6 +415,7 @@ def collect_papers(
     session: Optional[requests.Session] = None,
     progress_callback: Optional[Callable[[float, str], None]] = None,
     save_new_ids: bool = True,
+    collected_ids_override: Optional[Set[str]] = None,
 ) -> Tuple[List[Paper], Dict[str, Any]]:
     """Run full paper collection pipeline based on config.
 
@@ -478,7 +479,14 @@ def collect_papers(
     deduped = deduplicate_papers(all_papers)
     stats["after_dedup"] = len(deduped)
 
-    collected_ids = load_collected_ids(collected_ids_path) if exclude_collected else set()
+    if exclude_collected:
+        collected_ids = (
+            set(collected_ids_override)
+            if collected_ids_override is not None
+            else load_collected_ids(collected_ids_path)
+        )
+    else:
+        collected_ids = set()
     exclude_keywords = config.get("exclude_keywords") or []
     scoring_config = config.get("scoring") or {}
 
