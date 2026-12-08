@@ -3,12 +3,23 @@
 from __future__ import annotations
 
 import html
+import importlib
 import os
 from datetime import date, time as dt_time
+from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
 import pandas as pd
 import streamlit as st
+
+import src.collector as _collector_mod
+import src.config_manager as _config_mod
+
+# Ensure freshly added symbols are visible even after Streamlit Cloud hot-reloads
+if not hasattr(_config_mod, "resolve_papers_dir"):
+    _config_mod = importlib.reload(_config_mod)
+if not hasattr(_collector_mod, "generate_bibtex"):
+    _collector_mod = importlib.reload(_collector_mod)
 
 from src.collector import (
     DEFAULT_COLLECTED_IDS_PATH,
@@ -34,8 +45,17 @@ from src.config_manager import (
     is_web_mode,
     load_config,
     normalize_config,
-    resolve_papers_dir,
     save_config,
+)
+
+resolve_papers_dir = getattr(
+    _config_mod,
+    "resolve_papers_dir",
+    lambda cfg, default_dir=Path("papers"): (
+        Path(str((cfg.get("output") or {}).get("papers_dir") or "").strip()).expanduser()
+        if str((cfg.get("output") or {}).get("papers_dir") or "").strip()
+        else Path(default_dir)
+    ),
 )
 from src.notifier import send_notifications
 from src.packager import build_local_app_zip
